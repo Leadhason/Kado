@@ -1,0 +1,294 @@
+// StudyOS — Prisma Schema
+// Stack: Neon PostgreSQL + pgvector via Supabase
+// Auth:  Clerk (user IDs are Clerk user IDs, not auto-generated)
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [vector]
+}
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum DocumentFormat {
+  pdf
+  epub
+  docx
+  pptx
+}
+
+enum DocumentStatus {
+  processing
+  ready
+  failed
+}
+
+enum SessionType {
+  feynman
+  test
+  reading
+}
+
+enum SessionScope {
+  document
+  subject
+}
+
+enum SessionStatus {
+  active
+  completed
+}
+
+enum InteractionResult {
+  strong
+  partial
+  weak
+}
+
+enum MasteryStatus {
+  unreviewed
+  active
+}
+
+enum DefaultPlayer {
+  youtube
+  spotify
+}
+
+enum DefaultSessionScope {
+  document
+  subject
+}
+
+// ─────────────────────────────────────────────
+// USERS
+// ─────────────────────────────────────────────
+
+model User {
+  id         String   @id // Clerk user ID
+  email      String   @unique
+  name       String
+  created_at DateTime @default(now())
+
+  preferences      UserPreferences?
+  subjects         Subject[]
+  documents        Document[]
+  notes            Note[]
+  mastery_records  MasteryRecord[]
+  study_sessions   StudySession[]
+
+  @@map("users")
+}
+
+// ─────────────────────────────────────────────
+// USER PREFERENCES
+// ─────────────────────────────────────────────
+
+model UserPreferences {
+  id                     String              @id @default(cuid())
+  user_id                String              @unique
+  default_session_scope  DefaultSessionScope @default(document)
+  pomodoro_work_minutes  Int                 @default(30)
+  pomodoro_break_minutes Int                 @default(10)
+  default_player         DefaultPlayer       @default(youtube)
+  updated_at             DateTime            @updatedAt
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+// ─────────────────────────────────────────────
+// SUBJECTS
+// ─────────────────────────────────────────────
+
+model Subject {
+  id         String   @id @default(cuid())
+  user_id    String
+  name       String
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  user      User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  documents Document[]
+  concepts  Concept[]
+  sessions  StudySession[]
+
+  @@map("subjects")
+}
+
+// ─────────────────────────────────────────────
+// DOCUMENTS
+// ─────────────────────────────────────────────
+
+model Document {
+  id                   String         @id @default(cuid())
+  subject_id           String
+  user_id              String
+  title                String
+  format               DocumentFormat
+  file_url             String         // Supabase Storage reference
+  status               DocumentStatus @default(processing)
+  page_count           Int?           // null until parsing completes
+  structured_content   Json?          // normalized intermediate rep from parser
+  reading_position     Json?          // { page?, slide?, paragraph? }
+  reading_progress     Float          @default(0) // 0.0 – 1.0
+  created_at           DateTime       @default(now())
+  updated_at           DateTime       @updatedAt
+
+  subject  Subject  @relation(fields: [subject_id], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  chunks   Chunk[]
+  notes    Note[]
+  sessions StudySession[]
+
+  @@map("documents")
+}
+
+// ─────────────────────────────────────────────
+// CHUNKS
+// ─────────────────────────────────────────────
+
+model Chunk {
+  id          String                       @id @default(cuid())
+  document_id String
+  subject_id  String                       // denormalized for scoped vector queries
+  content     String
+  position    Json                         // { chapter?, section?, page?, slide?, paragraph? }
+  embedding   Unsupported("vector(1536)")? // pgvector embedding
+  created_at  DateTime                     @default(now())
+
+  document        Document        @relation(fields: [document_id], references: [id], onDelete: Cascade)
+  concept_chunks  ConceptChunk[]
+
+  @@map("chunks")
+}
+
+// ─────────────────────────────────────────────
+// CONCEPTS
+// ─────────────────────────────────────────────
+
+model Concept {
+  id         String                       @id @default(cuid())
+  subject_id String
+  name       String                       // short human-readable label from AI extraction
+  embedding  Unsupported("vector(1536)")? // used for near-duplicate detection at ingestion
+  created_at DateTime                     @default(now())
+
+  subject              Subject              @relation(fields: [subject_id], references: [id], onDelete: Cascade)
+  concept_chunks       ConceptChunk[]
+  mastery_records      MasteryRecord[]
+  session_interactions SessionInteraction[]
+
+  @@map("concepts")
+}
+
+// ─────────────────────────────────────────────
+// CONCEPT CHUNKS (many-to-many)
+// ─────────────────────────────────────────────
+
+model ConceptChunk {
+  concept_id String
+  chunk_id   String
+
+  concept Concept @relation(fields: [concept_id], references: [id], onDelete: Cascade)
+  chunk   Chunk   @relation(fields: [chunk_id], references: [id], onDelete: Cascade)
+
+  @@id([concept_id, chunk_id])
+  @@map("concept_chunks")
+}
+
+// ─────────────────────────────────────────────
+// MASTERY RECORDS
+// ─────────────────────────────────────────────
+
+model MasteryRecord {
+  id                String        @id @default(cuid())
+  user_id           String
+  concept_id        String
+  status            MasteryStatus @default(unreviewed)
+  score             Float?        // null when status is unreviewed
+  interaction_count Int           @default(0)
+  last_reviewed_at  DateTime?
+  last_decayed_at   DateTime?
+  created_at        DateTime      @default(now())
+  updated_at        DateTime      @updatedAt
+
+  user    User    @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  concept Concept @relation(fields: [concept_id], references: [id], onDelete: Cascade)
+
+  @@unique([user_id, concept_id]) // one record per user per concept
+  @@map("mastery_records")
+}
+
+// ─────────────────────────────────────────────
+// NOTES
+// ─────────────────────────────────────────────
+
+model Note {
+  id          String   @id @default(cuid())
+  user_id     String
+  document_id String   // always tied to a document (and therefore a subject)
+  content     String
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  document Document @relation(fields: [document_id], references: [id], onDelete: Cascade)
+
+  @@map("notes")
+}
+
+// ─────────────────────────────────────────────
+// STUDY SESSIONS
+// ─────────────────────────────────────────────
+
+model StudySession {
+  id               String        @id @default(cuid())
+  user_id          String
+  type             SessionType
+  scope            SessionScope
+  document_id      String?       // set when scope is document
+  subject_id       String
+  status           SessionStatus @default(active)
+  pomodoro_cycles  Int           @default(0)
+  started_at       DateTime      @default(now())
+  ended_at         DateTime?
+
+  user         User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  document     Document?            @relation(fields: [document_id], references: [id], onDelete: SetNull)
+  subject      Subject              @relation(fields: [subject_id], references: [id], onDelete: Cascade)
+  interactions SessionInteraction[]
+
+  @@map("study_sessions")
+}
+
+// ─────────────────────────────────────────────
+// SESSION INTERACTIONS
+// ─────────────────────────────────────────────
+
+model SessionInteraction {
+  id            String            @id @default(cuid())
+  session_id    String
+  concept_id    String
+  prompt        String            // what the AI asked or presented
+  user_response String            // what you typed back
+  ai_evaluation String            // AI feedback text
+  result        InteractionResult
+  attempts      Int               @default(1) // Feynman: how many tries before Strong or quit
+  quit          Boolean           @default(false) // true if you bailed instead of reaching Strong
+  score_before  Float?            // mastery score before this interaction
+  score_after   Float?            // mastery score after this interaction
+  created_at    DateTime          @default(now())
+
+  session StudySession @relation(fields: [session_id], references: [id], onDelete: Cascade)
+  concept Concept      @relation(fields: [concept_id], references: [id], onDelete: Cascade)
+
+  @@map("session_interactions")
+}

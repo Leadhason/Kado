@@ -1,26 +1,66 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Light Mode */
+  --base: #F7F5F0;
+  --surface: #EDEBE5;
+  --surface-hover: #E5E2DB;
+  --border: #E0DDD6;
+  --border-strong: #D0CEC8;
+  --text-primary: #1A1917;
+  --text-secondary: #3D3B37;
+  --text-muted: #888680;
+  --text-faint: #AAA89F;
+  --accent: #C4940A;
+  --accent-dark: #1A1917;
+  --success: #0F6E56;
+  --warning: #C4940A;
+  --danger: #D85A30;
+
+  --background: var(--base);
+  --foreground: var(--text-primary);
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+[data-theme="dark"] {
+  /* Dark Mode */
+  --base: #0E0E0C;
+  --surface: #111110;
+  --surface-2: #1C2422;
+  --border: #252522;
+  --border-strong: #2E2E2A;
+  --text-primary: #F0EDE6;
+  --text-secondary: #9E9B94;
+  --text-muted: #4A4A45;
+  --text-faint: #3A3A36;
+  --accent: #5B8A7A;
+  --accent-dark: #F0EDE6;
+  --success: #2D9E7A;
+  --warning: #C4940A;
+  --danger: #D85A30;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --background: var(--base);
+  --foreground: var(--text-primary);
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
 }
+
+/* Custom scrollbars matching the quiet theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+
